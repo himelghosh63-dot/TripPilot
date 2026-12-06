@@ -1,6 +1,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'map_screen.dart';
 
 class PlaceDetailsScreen extends StatefulWidget {
@@ -18,6 +20,14 @@ class PlaceDetailsScreen extends StatefulWidget {
 
 class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
   YoutubePlayerController? _videoController;
+
+  late final CollectionReference<Map<String, dynamic>>
+      _reactionsCollection;
+
+  late final Stream<QuerySnapshot<Map<String, dynamic>>>
+      _reactionsStream;
+
+  bool _isSavingReaction = false;
 
   String getVideoId(String url) {
     try {
@@ -48,6 +58,22 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
     return '';
   }
 
+  String getPlaceDocumentId() {
+    final id = widget.place['id']?.toString() ?? '';
+
+    if (id.isNotEmpty && id != 'N/A') {
+      return id.replaceAll('/', '_');
+    }
+
+    final name =
+        widget.place['name']?.toString() ?? 'unknown_place';
+
+    return name
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+  }
+
   @override
   void initState() {
     super.initState();
@@ -63,6 +89,183 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
         autoPlay: false,
       );
     }
+
+    _reactionsCollection = FirebaseFirestore.instance
+        .collection('placeReactions')
+        .doc(getPlaceDocumentId())
+        .collection('users');
+
+    _reactionsStream = _reactionsCollection.snapshots();
+  }
+
+  Future<void> _setReaction(
+    String reaction,
+    String? currentReaction,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please login to react.'),
+        ),
+      );
+      return;
+    }
+
+    if (_isSavingReaction) return;
+
+    setState(() {
+      _isSavingReaction = true;
+    });
+
+    try {
+      final userReaction =
+          _reactionsCollection.doc(user.uid);
+
+      if (currentReaction == reaction) {
+        await userReaction.delete();
+      } else {
+        await userReaction.set({
+          'userId': user.uid,
+          'reaction': reaction,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not save reaction: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSavingReaction = false;
+        });
+      }
+    }
+  }
+
+  Widget buildReactionSection() {
+    final user = FirebaseAuth.instance.currentUser;
+
+    return StreamBuilder<
+        QuerySnapshot<Map<String, dynamic>>>(
+      stream: _reactionsStream,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Could not load reactions: ${snapshot.error}',
+              ),
+            ),
+          );
+        }
+
+        if (snapshot.connectionState ==
+            ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(),
+          );
+        }
+
+        final documents = snapshot.data?.docs ?? [];
+
+        int likeCount = 0;
+        int dislikeCount = 0;
+        String? currentReaction;
+
+        for (final document in documents) {
+          final data = document.data();
+          final reaction = data['reaction'];
+
+          if (reaction == 'like') {
+            likeCount++;
+          } else if (reaction == 'dislike') {
+            dislikeCount++;
+          }
+
+          if (user != null && document.id == user.uid) {
+            currentReaction = reaction?.toString();
+          }
+        }
+
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'What do you think about this place?',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _isSavingReaction
+                            ? null
+                            : () => _setReaction(
+                                  'like',
+                                  currentReaction,
+                                ),
+                        icon: Icon(
+                          currentReaction == 'like'
+                              ? Icons.thumb_up
+                              : Icons.thumb_up_outlined,
+                          color: Colors.teal,
+                        ),
+                        label: Text('Like ($likeCount)'),
+                      ),
+                    ),
+
+                    const SizedBox(width: 12),
+
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _isSavingReaction
+                            ? null
+                            : () => _setReaction(
+                                  'dislike',
+                                  currentReaction,
+                                ),
+                        icon: Icon(
+                          currentReaction == 'dislike'
+                              ? Icons.thumb_down
+                              : Icons.thumb_down_outlined,
+                          color: Colors.red,
+                        ),
+                        label: Text(
+                          'Dislike ($dislikeCount)',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                if (_isSavingReaction)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: LinearProgressIndicator(),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -110,7 +313,6 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-
             // Place Header
             Container(
               width: double.infinity,
@@ -169,11 +371,23 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
-                    buildDetailRow(Icons.numbers, 'Place ID', id),
+                    buildDetailRow(
+                      Icons.numbers,
+                      'Place ID',
+                      id,
+                    ),
                     const Divider(),
-                    buildDetailRow(Icons.location_city, 'District', district),
+                    buildDetailRow(
+                      Icons.location_city,
+                      'District',
+                      district,
+                    ),
                     const Divider(),
-                    buildDetailRow(Icons.category, 'Category', category),
+                    buildDetailRow(
+                      Icons.category,
+                      'Category',
+                      category,
+                    ),
                   ],
                 ),
               ),
@@ -239,6 +453,21 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
 
             const SizedBox(height: 25),
 
+            // Like and Dislike Section
+            const Text(
+              'Community Feedback',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            buildReactionSection(),
+
+            const SizedBox(height: 25),
+
             // YouTube Video Section
             const Text(
               'Explore This Place',
@@ -278,7 +507,10 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
                       ),
               ),
             ),
-                        // Map Section
+
+            const SizedBox(height: 25),
+
+            // Map Section
             const Text(
               'Location on Map',
               style: TextStyle(

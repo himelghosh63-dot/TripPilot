@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:async';
 import 'place_details_screen.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -80,7 +81,64 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     fetchPlaces();
+    loadUserData();
   }
+
+  Future<void> loadUserData() async {
+  final user = FirebaseAuth.instance.currentUser;
+
+  if (user == null) return;
+
+  try {
+    final userRef =
+        FirebaseFirestore.instance.collection('users').doc(user.uid);
+
+    // Load saved ratings
+    final ratingsSnapshot =
+        await userRef.collection('ratings').get();
+
+    Map<String, int> savedRatings = {};
+
+    for (var doc in ratingsSnapshot.docs) {
+      final data = doc.data();
+
+      if (data['placeName'] != null && data['rating'] != null) {
+        savedRatings[data['placeName']] = data['rating'];
+      }
+    }
+
+    // Load saved trip dates
+    final tripDoc =
+        await userRef.collection('tripPlans').doc('current').get();
+
+    DateTime? savedDepartureDate;
+    DateTime? savedReturnDate;
+
+    if (tripDoc.exists) {
+      final data = tripDoc.data()!;
+
+      if (data['departureDate'] != null) {
+        savedDepartureDate =
+            DateTime.tryParse(data['departureDate']);
+      }
+
+      if (data['returnDate'] != null) {
+        savedReturnDate =
+            DateTime.tryParse(data['returnDate']);
+      }
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      userRatings = savedRatings;
+      departureDate = savedDepartureDate;
+      returnDate = savedReturnDate;
+    });
+  } catch (e) {
+    debugPrint('Error loading user data: $e');
+  }
+}
 
  
 Future<void> fetchPlaces({int page = 1}) async {
@@ -150,7 +208,7 @@ Future<void> fetchPlaces({int page = 1}) async {
 }
 
 
-  Future<void> selectDepartureDate() async {
+ Future<void> selectDepartureDate() async {
   final pickedDate = await showDatePicker(
     context: context,
     initialDate: departureDate ?? DateTime.now(),
@@ -168,6 +226,8 @@ Future<void> fetchPlaces({int page = 1}) async {
         returnDate = null;
       }
     });
+
+    await saveTripDates();
   }
 }
 
@@ -186,6 +246,29 @@ Future<void> selectReturnDate() async {
     setState(() {
       returnDate = pickedDate;
     });
+
+    await saveTripDates();
+  }
+}
+
+Future<void> saveTripDates() async {
+  final user = FirebaseAuth.instance.currentUser;
+
+  if (user == null) return;
+
+  try {
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('tripPlans')
+        .doc('current')
+        .set({
+      'departureDate': departureDate?.toIso8601String(),
+      'returnDate': returnDate?.toIso8601String(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  } catch (e) {
+    debugPrint('Error saving trip dates: $e');
   }
 }
 
@@ -200,11 +283,32 @@ Widget buildRating(String placeName) {
 
       ...List.generate(5, (index) {
         return GestureDetector(
-          onTap: () {
-            setState(() {
-              userRatings[placeName] = index + 1;
-            });
-          },
+          onTap: () async {
+  final rating = index + 1;
+
+  setState(() {
+    userRatings[placeName] = rating;
+  });
+
+  final user = FirebaseAuth.instance.currentUser;
+
+  if (user == null) return;
+
+  try {
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('ratings')
+        .doc(placeName)
+        .set({
+      'placeName': placeName,
+      'rating': rating,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  } catch (e) {
+    debugPrint('Error saving rating: $e');
+  }
+},
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2),
             child: Icon(

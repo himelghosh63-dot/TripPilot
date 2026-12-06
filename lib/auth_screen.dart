@@ -22,6 +22,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool isLoading = false;
   bool hidePassword = true;
 
+
   Future<void> authenticate() async {
     final email = emailController.text.trim();
     final loginInput = emailController.text.trim();
