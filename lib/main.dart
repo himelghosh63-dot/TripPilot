@@ -508,7 +508,7 @@ const SizedBox(height: 22),
           const SizedBox(height: 12),
 
           DropdownButtonFormField<String>(
-            value: selectedDistrict,
+           initialValue: selectedDistrict,
             decoration: const InputDecoration(
               labelText: 'Select District',
               border: OutlineInputBorder(),
@@ -547,7 +547,7 @@ const SizedBox(height: 22),
           const SizedBox(height: 12),
 
           DropdownButtonFormField<String>(
-            value: selectedCategory,
+            initialValue: selectedCategory,
             decoration: const InputDecoration(
               labelText: 'Select Category',
               border: OutlineInputBorder(),
