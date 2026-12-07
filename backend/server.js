@@ -297,6 +297,329 @@ res.json({
 });
 
 
+app.post('/api/chat', (req, res) => {
+  try {
+    const originalMessage = String(req.body.message || '').trim();
+
+    if (!originalMessage) {
+      return res.status(400).json({
+        success: false,
+        answer: 'Please enter a message.',
+        results: []
+      });
+    }
+
+    // Normalize text for better matching
+    const normalize = (text) =>
+      String(text || '')
+        .toLowerCase()
+        .replace(/[’‘]/g, "'")
+        .replace(/['"]/g, '')
+        .replace(/[^a-z0-9\u0980-\u09FF\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const message = normalize(originalMessage);
+
+    const allDistricts = [...new Set(
+      places.map(p => p.district).filter(Boolean)
+    )];
+
+    const districtAliases = {
+      'cox bazar': "Cox's Bazar",
+      'coxs bazar': "Cox's Bazar",
+      'cox': "Cox's Bazar",
+      'কক্সবাজার': "Cox's Bazar",
+      'chittagong': 'Chattogram',
+      'চট্টগ্রাম': 'Chattogram',
+      'কুমিল্লা': 'Cumilla',
+      'comilla': 'Cumilla',
+      'রাঙ্গামাটি': 'Rangamati',
+      'বান্দরবান': 'Bandarban',
+      'খাগড়াছড়ি': 'Khagrachhari',
+      'খাগড়াছড়ি': 'Khagrachhari',
+      'ফেনী': 'Feni',
+      'নোয়াখালী': 'Noakhali',
+      'লক্ষ্মীপুর': 'Lakshmipur',
+      'চাঁদপুর': 'Chandpur',
+      'ব্রাহ্মণবাড়িয়া': 'Brahmanbaria'
+    };
+
+    let matchedDistrict = allDistricts.find(d =>
+      message.includes(normalize(d))
+    );
+
+    for (const [alias, district] of Object.entries(districtAliases)) {
+      if (message.includes(normalize(alias))) {
+        matchedDistrict = district;
+        break;
+      }
+    }
+
+    // Category detection
+    const categoryAliases = {
+      beach: ['beach', 'beaches', 'sea beach', 'সমুদ্র সৈকত', 'সৈকত'],
+      lake: ['lake', 'lakes', 'হ্রদ', 'লেক'],
+      hill: ['hill', 'hills', 'mountain', 'mountains', 'পাহাড়', 'পাহাড়'],
+      waterfall: ['waterfall', 'waterfalls', 'ঝর্ণা', 'ঝরনা'],
+      park: ['park', 'parks', 'পার্ক'],
+      island: ['island', 'islands', 'দ্বীপ'],
+      river: ['river', 'rivers', 'নদী'],
+      historical: ['historical', 'history', 'historic', 'ঐতিহাসিক']
+    };
+
+    const allCategories = [...new Set(
+      places.map(p => p.category).filter(Boolean)
+    )];
+
+    let matchedCategory = null;
+
+    for (const [category, aliases] of Object.entries(categoryAliases)) {
+      if (aliases.some(alias => message.includes(normalize(alias)))) {
+        matchedCategory = allCategories.find(
+          c => normalize(c) === normalize(category)
+        ) || allCategories.find(
+          c => normalize(c).includes(normalize(category))
+        );
+
+        if (matchedCategory) break;
+      }
+    }
+
+    if (!matchedCategory) {
+      matchedCategory = allCategories.find(c =>
+        message.includes(normalize(c))
+      ) || null;
+    }
+
+    // Greetings
+    const greetings = [
+      'hi', 'hello', 'hey', 'assalamu alaikum',
+      'good morning', 'good afternoon', 'good evening',
+      'হ্যালো', 'আসসালামু আলাইকুম', 'হাই'
+    ];
+
+    if (greetings.some(g => message === normalize(g))) {
+      return res.json({
+        success: true,
+        intent: 'greeting',
+        answer:
+          'Hello! Welcome to TripPilot Tourist Assistant! 🌍\n\n' +
+          'I can help you explore tourist destinations in Bangladesh.\n\n' +
+          'Try asking:\n' +
+          '• Best tourist places in Chattogram?\n' +
+          '• Show me lakes in Rangamati.\n' +
+          '• Tell me about Patenga Sea Beach.\n' +
+          '• Recommend some beaches.',
+        totalMatches: 0,
+        results: []
+      });
+    }
+
+    if (
+      message.includes('thank you') ||
+      message === 'thanks' ||
+      message === 'thank u' ||
+      message.includes('ধন্যবাদ')
+    ) {
+      return res.json({
+        success: true,
+        intent: 'thanks',
+        answer: "You're welcome! Happy travelling with TripPilot! 😊",
+        totalMatches: 0,
+        results: []
+      });
+    }
+
+    // Detect search intent
+    const recommendationWords = [
+      'best', 'recommend', 'suggest', 'tourist places',
+      'tourist destination', 'tourist spots', 'where to visit',
+      'places to visit', 'show me', 'list', 'all places',
+      'কোথায় ঘুরব', 'কোথায় ঘুরব', 'দেখাও', 'জায়গা', 'জায়গা'
+    ];
+
+    const isRecommendation = recommendationWords.some(word =>
+      message.includes(normalize(word))
+    );
+
+    const detailWords = [
+      'tell me about', 'details', 'detail', 'information',
+      'describe', 'about', 'বিস্তারিত', 'তথ্য'
+    ];
+
+    const asksForDetails = detailWords.some(word =>
+      message.includes(normalize(word))
+    );
+
+    // First: exact place-name matching
+    const exactMatches = places.filter(place =>
+      message.includes(normalize(place.name))
+    );
+
+    let matchedPlaces = [];
+    let intent = 'search';
+
+    // An exact place name with a detail request gets a full profile.
+    if (exactMatches.length > 0 && (asksForDetails || exactMatches.length === 1)) {
+      matchedPlaces = exactMatches;
+      intent = 'place_details';
+    } else if (matchedDistrict || matchedCategory) {
+      // District/category searches return ALL matching places.
+      matchedPlaces = places.filter(place => {
+        const districtMatch = matchedDistrict
+          ? normalize(place.district) === normalize(matchedDistrict)
+          : true;
+
+        const categoryMatch = matchedCategory
+          ? normalize(place.category) === normalize(matchedCategory)
+          : true;
+
+        return districtMatch && categoryMatch;
+      });
+
+      intent = 'filtered_search';
+    } else if (exactMatches.length > 0) {
+      matchedPlaces = exactMatches;
+      intent = 'place_details';
+    }
+
+    // Smart place-name keyword matching
+    if (matchedPlaces.length === 0 && !matchedDistrict && !matchedCategory) {
+      const stopWords = [
+        'the', 'and', 'for', 'about', 'tell', 'show', 'give',
+        'what', 'where', 'which', 'best', 'some', 'place',
+        'places', 'tourist', 'visit', 'in', 'of', 'is', 'are',
+        'me', 'please', 'can', 'you', 'recommend', 'suggest',
+        'find', 'information', 'details', 'destination', 'spot',
+        'spots', 'bangladesh', 'আমি', 'আমাকে', 'দেখাও'
+      ];
+
+      const words = message.split(' ').filter(word =>
+        word.length > 2 && !stopWords.includes(word)
+      );
+
+      const scoredPlaces = places.map(place => {
+        const nameWords = normalize(place.name).split(' ');
+        const score = words.reduce((total, word) => {
+          return total + (
+            nameWords.some(nameWord =>
+              nameWord === word ||
+              (word.length >= 4 && nameWord.includes(word))
+            ) ? 1 : 0
+          );
+        }, 0);
+
+        return { place, score };
+      });
+
+      const bestScore = Math.max(
+        0,
+        ...scoredPlaces.map(item => item.score)
+      );
+
+      if (bestScore > 0) {
+        matchedPlaces = scoredPlaces
+          .filter(item => item.score === bestScore)
+          .map(item => item.place);
+
+        intent = asksForDetails ? 'place_details' : 'search';
+      }
+    }
+
+    // General recommendations
+    if (
+      matchedPlaces.length === 0 &&
+      isRecommendation &&
+      !matchedDistrict &&
+      !matchedCategory
+    ) {
+      matchedPlaces = places.slice(0, 10);
+      intent = 'recommendations';
+    }
+
+    // Prepare structured results
+    if (matchedPlaces.length > 0) {
+      const results = matchedPlaces.slice(0, 10).map(place => ({
+        id: place.id || '',
+        name: place.name || 'Unknown place',
+        district: place.district || 'Not available',
+        category: place.category || 'Not available',
+        description: place.description || 'Not available',
+        entryFee: place.entryFee || 'To be verified',
+        openingHours: place.openingHours || 'To be verified',
+        mapQuery: place.mapQuery ||
+          `${place.name}, ${place.district}, Bangladesh`,
+        videoUrl: place.videoUrl || ''
+      }));
+
+      let answer = '';
+
+      if (intent === 'place_details') {
+        const place = results[0];
+
+        answer =
+          `📍 ${place.name}\n\n` +
+          `District: ${place.district}\n` +
+          `Category: ${place.category}\n\n` +
+          `Description: ${place.description}\n\n` +
+          `Entry Fee: ${place.entryFee}\n` +
+          `Opening Hours: ${place.openingHours}\n\n` +
+          `Map: ${place.mapQuery}\n` +
+          `Video: ${place.videoUrl || 'Not available'}\n\n` +
+          'Ask me about another destination!';
+      } else {
+        answer =
+          `🌍 I found ${matchedPlaces.length} matching tourist places!\n\n` +
+          results.map((place, index) =>
+            `${index + 1}. 📍 ${place.name}\n` +
+            `District: ${place.district}\n` +
+            `Category: ${place.category}\n` +
+            `About: ${place.description}`
+          ).join('\n\n') +
+          '\n\nAsk me for details about any destination!';
+      }
+
+      return res.json({
+        success: true,
+        intent,
+        answer,
+        totalMatches: matchedPlaces.length,
+        results
+      });
+    }
+
+    // Helpful fallback
+    return res.json({
+      success: true,
+      intent: 'not_found',
+      answer:
+        "I'm your TripPilot Tourist Assistant! 🌍\n\n" +
+        "I couldn't find a matching place in my current database.\n\n" +
+        "You can ask me:\n" +
+        "• Best tourist places in Chattogram\n" +
+        "• Show me lakes in Rangamati\n" +
+        "• Beaches in Cox's Bazar\n" +
+        "• Tell me about Patenga Sea Beach\n\n" +
+        "I currently use TripPilot's tourist-place database.",
+      totalMatches: 0,
+      results: []
+    });
+
+  } catch (error) {
+    console.error('CHAT API ERROR:', error);
+
+    return res.status(500).json({
+      success: false,
+      intent: 'error',
+      answer: 'Something went wrong. Please try again.',
+      results: []
+    });
+  }
+});
+
+
+
 app.get('/', (req, res) => {
   res.json({ message: 'Welcome to TripPilot API!' });
 });
