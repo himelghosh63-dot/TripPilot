@@ -45,6 +45,8 @@ dependencies:
   image_picker: ^1.2.4
   flutter_litert: ^4.3.0
   image: ^4.13.1
+  pdf: ^3.13.1
+  printing: ^5.15.1
 
 dev_dependencies:
   flutter_test:

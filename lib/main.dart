@@ -13,6 +13,7 @@ import 'community_screen.dart';
 import 'ml_prediction_screen.dart';
 import 'ai_chat_screen.dart';
 import 'trip_planner_screen.dart';
+import 'report_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -384,6 +385,24 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         actions: [
+          IconButton(
+  tooltip: 'Reports',
+  icon: const Icon(Icons.assessment_outlined),
+  onPressed: () {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ReportScreen(
+          places: places,
+          userRatings: userRatings,
+          totalPlaces: totalPlaces,
+          departureDate: departureDate,
+          returnDate: returnDate,
+        ),
+      ),
+    );
+  },
+),
           IconButton(
             tooltip: 'Logout',
             icon: const Icon(Icons.logout),
